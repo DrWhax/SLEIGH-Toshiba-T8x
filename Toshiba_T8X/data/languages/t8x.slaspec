@@ -1,0 +1,1746 @@
+# Toshiba 8X MCU SLEIGH Processor Specification
+# 8-bit MCU used in Toyota ECUs, based on Motorola M68HC11
+
+define endian=big;
+define alignment=1;
+
+define space ram type=ram_space size=2 default;
+define space register type=register_space size=1;
+
+define register offset=0  size=1 [ A B ];
+define register offset=0  size=2 [ D ];
+define register offset=2  size=2 [ X ];
+define register offset=4  size=2 [ Y ];
+define register offset=6  size=2 [ SP ];
+define register offset=8  size=2 [ PC ];
+define register offset=10 size=1 [ CCR ];
+define register offset=11 size=1 [ OCR ];
+
+define token opbyte (8)
+    op      = (0,7)
+    opreg   = (0,0)
+    opfn    = (1,3)
+    ophi    = (4,7)
+;
+
+define token byte1 (8)
+    imm8    = (0,7)
+    simm8   = (0,7) signed
+    ixsel   = (7,7)
+    ixoff   = (0,6)
+    bitno   = (5,7)
+    bitaddr = (0,4)
+;
+
+define token byte2 (8)
+    imm8b   = (0,7)
+    simm8b  = (0,7) signed
+;
+
+define token word1 (16)
+    imm16   = (0,15)
+;
+
+attach variables [ opreg ] [ A B ];
+attach variables [ ixsel ] [ X Y ];
+
+@define C "CCR[0,1]"
+@define V "CCR[1,1]"
+@define Z "CCR[2,1]"
+@define N "CCR[3,1]"
+@define I "CCR[4,1]"
+@define H "CCR[5,1]"
+
+macro resultFlags8(val) {
+    $(N) = (val s< 0);
+    $(Z) = (val == 0);
+}
+
+macro resultFlags16(val) {
+    $(N) = (val s< 0);
+    $(Z) = (val == 0);
+}
+
+# Addressing mode subtables
+ADDR16: imm16 is imm16 { export *:1 imm16; }
+ADDR8: imm8 is imm8 { export *:1 imm8; }
+REL: target is simm8 [ target = inst_next + simm8; ] { export *:1 target; }
+BITREL: target is simm8b [ target = inst_next + simm8b; ] { export *:1 target; }
+
+################################################################
+# 0x00-0x0F
+################################################################
+
+:nop is op=0x00 { }
+
+:jsr ADDR16 is op=0x01; ADDR16 {
+    SP = SP - 2;
+    *:2 SP = inst_next;
+    call ADDR16;
+}
+
+:xch "A","B" is op=0x02 {
+    local tmp:1 = A;
+    A = B;
+    B = tmp;
+}
+
+:jmp ADDR16 is op=0x03; ADDR16 {
+    goto ADDR16;
+}
+
+:shr "D" is op=0x04 {
+    $(C) = (D & 1) != 0;
+    D = D >> 1;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:di is op=0x05 {
+    $(I) = 1;
+}
+
+:shl "D" is op=0x06 {
+    $(C) = (D & 0x8000) != 0;
+    D = D << 1;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:ei is op=0x07 {
+    $(I) = 0;
+}
+
+:add "A","B" is op=0x08 {
+    local op1:1 = A;
+    $(C) = carry(op1, B);
+    $(V) = scarry(op1, B);
+    A = op1 + B;
+    resultFlags8(A);
+}
+
+:sub "A","B" is op=0x09 {
+    local op1:1 = A;
+    $(C) = (op1 < B);
+    $(V) = sborrow(op1, B);
+    A = op1 - B;
+    resultFlags8(A);
+}
+
+:st "X",imm8 is op=0x0A; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:2 addr = X;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:cmp "A","B" is op=0x0B {
+    $(C) = (A < B);
+    $(V) = sborrow(A, B);
+    local result:1 = A - B;
+    resultFlags8(result);
+}
+
+:add "X","A" is op=0x0C {
+    X = X + zext(A);
+}
+
+:add "Y","A" is op=0x0D {
+    Y = Y + zext(A);
+}
+
+:add "X","B" is op=0x0E {
+    X = X + zext(B);
+}
+
+:add "Y","B" is op=0x0F {
+    Y = Y + zext(B);
+}
+
+################################################################
+# 0x10-0x1F
+################################################################
+
+:shr "A" is op=0x10 {
+    $(C) = (A & 1) != 0;
+    A = A >> 1;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:shr "B" is op=0x11 {
+    $(C) = (B & 1) != 0;
+    B = B >> 1;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:shl "A" is op=0x12 {
+    $(C) = (A & 0x80) != 0;
+    A = A << 1;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:shl "B" is op=0x13 {
+    $(C) = (B & 0x80) != 0;
+    B = B << 1;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:rorc "A" is op=0x14 {
+    local cin:1 = $(C);
+    $(C) = (A & 1) != 0;
+    A = (A >> 1) | (cin << 7);
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:rorc "B" is op=0x15 {
+    local cin:1 = $(C);
+    $(C) = (B & 1) != 0;
+    B = (B >> 1) | (cin << 7);
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:rolc "A" is op=0x16 {
+    local cin:1 = $(C);
+    $(C) = (A & 0x80) != 0;
+    A = (A << 1) | cin;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:rolc "B" is op=0x17 {
+    local cin:1 = $(C);
+    $(C) = (B & 0x80) != 0;
+    B = (B << 1) | cin;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:shra "A" is op=0x18 {
+    $(C) = (A & 1) != 0;
+    A = A s>> 1;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:shra "B" is op=0x19 {
+    $(C) = (B & 1) != 0;
+    B = B s>> 1;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:ld "A","[Y]" is op=0x1A {
+    A = *:1 Y;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:ld "D","[Y]" is op=0x1B {
+    D = *:2 Y;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:inc "X" is op=0x1C {
+    X = X + 1;
+}
+
+:inc "Y" is op=0x1D {
+    Y = Y + 1;
+}
+
+:dec "X" is op=0x1E {
+    X = X - 1;
+}
+
+:dec "Y" is op=0x1F {
+    Y = Y - 1;
+}
+
+################################################################
+# 0x20-0x2F
+################################################################
+
+:shr "X" is op=0x20 {
+    $(C) = (X & 1) != 0;
+    X = X >> 1;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:jsr ixsel^"+"^ixoff is op=0x21; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    SP = SP - 2;
+    *:2 SP = inst_next;
+    call [addr];
+}
+
+:shl "X" is op=0x22 {
+    $(C) = (X & 0x8000) != 0;
+    X = X << 1;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:jmp ixsel^"+"^ixoff is op=0x23; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    goto [addr];
+}
+
+:rorc ixsel^"+"^ixoff is op=0x24; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    local cin:1 = $(C);
+    $(C) = (val & 1) != 0;
+    val = (val >> 1) | (cin << 7);
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:clrv is op=0x25 {
+    $(V) = 0;
+}
+
+:rolc ixsel^"+"^ixoff is op=0x26; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    local cin:1 = $(C);
+    $(C) = (val & 0x80) != 0;
+    val = (val << 1) | cin;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:setv is op=0x27 {
+    $(V) = 1;
+}
+
+:shra ixsel^"+"^ixoff is op=0x28; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    $(C) = (val & 1) != 0;
+    val = val s>> 1;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:st "SP",ixsel^"+"^ixoff is op=0x29; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:2 addr = SP;
+}
+
+:st "X",ixsel^"+"^ixoff is op=0x2A; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:2 addr = X;
+}
+
+:st "Y",ixsel^"+"^ixoff is op=0x2B; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:2 addr = Y;
+}
+
+:mov "X","SP" is op=0x2C {
+    X = SP;
+}
+
+:inc "SP" is op=0x2D {
+    SP = SP + 1;
+}
+
+:mov "SP","X" is op=0x2E {
+    SP = X;
+}
+
+:dec "SP" is op=0x2F {
+    SP = SP - 1;
+}
+
+################################################################
+# 0x30-0x3F
+################################################################
+
+:shr imm8 is op=0x30; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(C) = (val & 1) != 0;
+    val = val >> 1;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:jsr ADDR8 is op=0x31; ADDR8 {
+    SP = SP - 2;
+    *:2 SP = inst_next;
+    call ADDR8;
+}
+
+:shl imm8 is op=0x32; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(C) = (val & 0x80) != 0;
+    val = val << 1;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:ld "#"^imm8,imm8b is op=0x33; imm8; imm8b {
+    local addr:2 = zext(imm8b:1);
+    local val:1 = imm8;
+    *:1 addr = val;
+}
+
+:rorc imm8 is op=0x34; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    local cin:1 = $(C);
+    $(C) = (val & 1) != 0;
+    val = (val >> 1) | (cin << 7);
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:tbbs "bit"^bitno,bitaddr,BITREL is op=0x35; bitno & bitaddr; BITREL {
+    local addr:2 = zext(bitaddr:1);
+    local val:1 = *:1 addr;
+    local bn:1 = bitno;
+    local mask:1 = 1 << bn;
+    if ((val & mask) != 0) goto BITREL;
+}
+
+:rolc imm8 is op=0x36; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    local cin:1 = $(C);
+    $(C) = (val & 0x80) != 0;
+    val = (val << 1) | cin;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:tbbc "bit"^bitno,bitaddr,BITREL is op=0x37; bitno & bitaddr; BITREL {
+    local addr:2 = zext(bitaddr:1);
+    local val:1 = *:1 addr;
+    local bn:1 = bitno;
+    local mask:1 = 1 << bn;
+    if ((val & mask) == 0) goto BITREL;
+}
+
+:shra imm8 is op=0x38; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(C) = (val & 1) != 0;
+    val = val s>> 1;
+    *:1 addr = val;
+    resultFlags8(val);
+    $(V) = 0;
+}
+
+:st "SP",imm8 is op=0x39; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:2 addr = SP;
+}
+
+:st "X",imm8 is op=0x3A; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:2 addr = X;
+}
+
+:st "Y",imm8 is op=0x3B; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:2 addr = Y;
+}
+
+:mov "X","D" is op=0x3C {
+    X = D;
+}
+
+:mov "Y","D" is op=0x3D {
+    Y = D;
+}
+
+:mov "D","X" is op=0x3E {
+    D = X;
+}
+
+:mov "D","Y" is op=0x3F {
+    D = Y;
+}
+
+################################################################
+# 0x40-0x4F: Branch instructions
+################################################################
+
+:bra REL is op=0x40; REL {
+    goto REL;
+}
+
+:brn REL is op=0x41; REL { }
+
+:bgt REL is op=0x42; REL {
+    local tmp:1 = $(Z) | ($(N) ^ $(V));
+    if (tmp == 0) goto REL;
+}
+
+:ble REL is op=0x43; REL {
+    local tmp:1 = $(Z) | ($(N) ^ $(V));
+    if (tmp != 0) goto REL;
+}
+
+:bcc REL is op=0x44; REL {
+    if ($(C) == 0) goto REL;
+}
+
+:bcs REL is op=0x45; REL {
+    if ($(C) != 0) goto REL;
+}
+
+:bne REL is op=0x46; REL {
+    if ($(Z) == 0) goto REL;
+}
+
+:beq REL is op=0x47; REL {
+    if ($(Z) != 0) goto REL;
+}
+
+:bvc REL is op=0x48; REL {
+    if ($(V) == 0) goto REL;
+}
+
+:bvs REL is op=0x49; REL {
+    if ($(V) != 0) goto REL;
+}
+
+:bpz REL is op=0x4A; REL {
+    if ($(N) == 0) goto REL;
+}
+
+:bmi REL is op=0x4B; REL {
+    if ($(N) != 0) goto REL;
+}
+
+:bgea REL is op=0x4C; REL {
+    if ($(C) == 0) goto REL;
+}
+
+:blta REL is op=0x4D; REL {
+    if ($(C) != 0) goto REL;
+}
+
+:bgta REL is op=0x4E; REL {
+    local tmp:1 = $(C) | $(Z);
+    if (tmp == 0) goto REL;
+}
+
+:blea REL is op=0x4F; REL {
+    local tmp:1 = $(C) | $(Z);
+    if (tmp != 0) goto REL;
+}
+
+################################################################
+# 0x50-0x5F
+################################################################
+
+:dec "A" is op=0x50 {
+    $(V) = (A == 0x80);
+    A = A - 1;
+    resultFlags8(A);
+}
+
+:dec "B" is op=0x51 {
+    $(V) = (B == 0x80);
+    B = B - 1;
+    resultFlags8(B);
+}
+
+:clr "A" is op=0x52 {
+    A = 0;
+    $(N) = 0;
+    $(Z) = 1;
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:clr "B" is op=0x53 {
+    B = 0;
+    $(N) = 0;
+    $(Z) = 1;
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:neg "A" is op=0x54 {
+    $(C) = (A != 0);
+    $(V) = (A == 0x80);
+    A = -A;
+    resultFlags8(A);
+}
+
+:neg "B" is op=0x55 {
+    $(C) = (B != 0);
+    $(V) = (B == 0x80);
+    B = -B;
+    resultFlags8(B);
+}
+
+:inc "A" is op=0x56 {
+    $(V) = (A == 0x7F);
+    A = A + 1;
+    resultFlags8(A);
+}
+
+:inc "B" is op=0x57 {
+    $(V) = (B == 0x7F);
+    B = B + 1;
+    resultFlags8(B);
+}
+
+:cmpz "A" is op=0x58 {
+    resultFlags8(A);
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:cmpz "B" is op=0x59 {
+    resultFlags8(B);
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:mov "B","A" is op=0x5A {
+    B = A;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:mov "A","B" is op=0x5B {
+    A = B;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:mov "OCR","A" is op=0x5C {
+    OCR = A;
+}
+
+:mov "A","OCR" is op=0x5D {
+    A = OCR;
+}
+
+:adj "A" is op=0x5E {
+    local lsd:1 = A & 0x0F;
+    local correction:1 = 0;
+    if ((lsd > 9) || ($(H) != 0)) goto <addlo>;
+    goto <checkhi>;
+<addlo>
+    correction = 0x06;
+<checkhi>
+    local hsd:1 = (A >> 4) & 0x0F;
+    if ((hsd > 9) || ($(C) != 0)) goto <addhi>;
+    goto <done>;
+<addhi>
+    correction = correction | 0x60;
+    $(C) = 1;
+<done>
+    A = A + correction;
+    resultFlags8(A);
+}
+
+:nmi is op=0x5F { }
+
+################################################################
+# 0x60-0x6F
+################################################################
+
+:dec ixsel^"+"^ixoff is op=0x60; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    $(V) = (val == 0x80);
+    val = val - 1;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:bsr REL is op=0x61; REL {
+    SP = SP - 2;
+    *:2 SP = inst_next;
+    call REL;
+}
+
+:clr ixsel^"+"^ixoff is op=0x62; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:1 addr = 0;
+    $(N) = 0;
+    $(Z) = 1;
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:ret is op=0x63 {
+    local retaddr:2 = *:2 SP;
+    SP = SP + 2;
+    return [retaddr];
+}
+
+:neg ixsel^"+"^ixoff is op=0x64; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    $(C) = (val != 0);
+    $(V) = (val == 0x80);
+    val = -val;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:clrc is op=0x65 {
+    $(C) = 0;
+}
+
+:inc ixsel^"+"^ixoff is op=0x66; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local val:1 = *:1 addr;
+    $(V) = (val == 0x7F);
+    val = val + 1;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:setc is op=0x67 {
+    $(C) = 1;
+}
+
+:push "D" is op=0x68 {
+    SP = SP - 2;
+    *:2 SP = D;
+}
+
+:xch "X","Y" is op=0x69 {
+    local tmp:2 = X;
+    X = Y;
+    Y = tmp;
+}
+
+:xch "A",ixsel^"+"^ixoff is op=0x6A; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local tmp:1 = A;
+    A = *:1 addr;
+    *:1 addr = tmp;
+}
+
+:xch "B",ixsel^"+"^ixoff is op=0x6B; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local tmp:1 = B;
+    B = *:1 addr;
+    *:1 addr = tmp;
+}
+
+:push "A" is op=0x6C {
+    SP = SP - 1;
+    *:1 SP = A;
+}
+
+:push "B" is op=0x6D {
+    SP = SP - 1;
+    *:1 SP = B;
+}
+
+:push "X" is op=0x6E {
+    SP = SP - 2;
+    *:2 SP = X;
+}
+
+:push "Y" is op=0x6F {
+    SP = SP - 2;
+    *:2 SP = Y;
+}
+
+################################################################
+# 0x70-0x7F
+################################################################
+
+:dec imm8 is op=0x70; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(V) = (val == 0x80);
+    val = val - 1;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:tbs "bit"^bitno,bitaddr is op=0x71; bitno & bitaddr {
+    local addr:2 = zext(bitaddr:1);
+    local val:1 = *:1 addr;
+    local bn:1 = bitno;
+    local mask:1 = 1 << bn;
+    $(Z) = ((val & mask) == 0);
+}
+
+:clr imm8 is op=0x72; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:1 addr = 0;
+    $(N) = 0;
+    $(Z) = 1;
+    $(V) = 0;
+    $(C) = 0;
+}
+
+:reti is op=0x73 {
+    CCR = *:1 SP;
+    SP = SP + 1;
+    local retaddr:2 = *:2 SP;
+    SP = SP + 2;
+    return [retaddr];
+}
+
+:neg imm8 is op=0x74; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(C) = (val != 0);
+    $(V) = (val == 0x80);
+    val = -val;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:clrb "bit"^bitno,bitaddr is op=0x75; bitno & bitaddr {
+    local addr:2 = zext(bitaddr:1);
+    local val:1 = *:1 addr;
+    local bn:1 = bitno;
+    local mask:1 = ~(1 << bn);
+    *:1 addr = val & mask;
+}
+
+:inc imm8 is op=0x76; imm8 {
+    local addr:2 = zext(imm8:1);
+    local val:1 = *:1 addr;
+    $(V) = (val == 0x7F);
+    val = val + 1;
+    *:1 addr = val;
+    resultFlags8(val);
+}
+
+:setb "bit"^bitno,bitaddr is op=0x77; bitno & bitaddr {
+    local addr:2 = zext(bitaddr:1);
+    local val:1 = *:1 addr;
+    local bn:1 = bitno;
+    local mask:1 = 1 << bn;
+    *:1 addr = val | mask;
+}
+
+:pull "D" is op=0x78 {
+    D = *:2 SP;
+    SP = SP + 2;
+}
+
+:cmp "#"^imm8,imm8b is op=0x79; imm8; imm8b {
+    local addr:2 = zext(imm8b:1);
+    local val:1 = *:1 addr;
+    local op1:1 = imm8;
+    $(C) = (op1 < val);
+    $(V) = sborrow(op1, val);
+    local result:1 = op1 - val;
+    resultFlags8(result);
+}
+
+:xch "A",imm8 is op=0x7A; imm8 {
+    local addr:2 = zext(imm8:1);
+    local tmp:1 = A;
+    A = *:1 addr;
+    *:1 addr = tmp;
+}
+
+:xch "B",imm8 is op=0x7B; imm8 {
+    local addr:2 = zext(imm8:1);
+    local tmp:1 = B;
+    B = *:1 addr;
+    *:1 addr = tmp;
+}
+
+:pull "A" is op=0x7C {
+    A = *:1 SP;
+    SP = SP + 1;
+}
+
+:pull "B" is op=0x7D {
+    B = *:1 SP;
+    SP = SP + 1;
+}
+
+:pull "X" is op=0x7E {
+    X = *:2 SP;
+    SP = SP + 2;
+}
+
+:pull "Y" is op=0x7F {
+    Y = *:2 SP;
+    SP = SP + 2;
+}
+
+################################################################
+# 0x80-0x8F: IMM operations on A/D/S/X/Y
+################################################################
+
+:addc "A","#"^imm8 is op=0x80; imm8 {
+    local op1:1 = A;
+    local op2:1 = imm8;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) + zext(op2) + zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = scarry(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:mul "A","#"^imm8 is op=0x81; imm8 {
+    local op1:1 = A;
+    local op2:1 = imm8;
+    local result:2 = zext(op1) * zext(op2);
+    D = result;
+    $(C) = (result > 0xFF);
+}
+
+:st "A","[Y]" is op=0x82 {
+    *:1 Y = A;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:wait is op=0x83 { }
+
+:subc "A","#"^imm8 is op=0x84; imm8 {
+    local op1:1 = A;
+    local op2:1 = imm8;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) - zext(op2) - zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = sborrow(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:div "D","#"^imm8 is op=0x85; imm8 {
+    local op2:2 = zext(imm8:1);
+    local quotient:2 = D / op2;
+    local remainder:2 = D % op2;
+    A = quotient:1;
+    B = remainder:1;
+    $(C) = (op2 == 0);
+    $(V) = 0;
+    $(Z) = (quotient == 0);
+}
+
+:ld "D","#"^imm16 is op=0x86; imm16 {
+    D = imm16;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:add "D","#"^imm16 is op=0x87; imm16 {
+    local op1:2 = D;
+    local op2:2 = imm16;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    D = op1 + op2;
+    resultFlags16(D);
+}
+
+:sub "D","#"^imm16 is op=0x88; imm16 {
+    local op1:2 = D;
+    local op2:2 = imm16;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    D = op1 - op2;
+    resultFlags16(D);
+}
+
+:cmp "D","#"^imm16 is op=0x89; imm16 {
+    local op1:2 = D;
+    local op2:2 = imm16;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:st "D","[Y]" is op=0x8A {
+    *:2 Y = D;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:ld "SP","#"^imm16 is op=0x8B; imm16 {
+    SP = imm16;
+}
+
+:cmp "X","#"^imm16 is op=0x8C; imm16 {
+    local op1:2 = X;
+    local op2:2 = imm16;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:cmp "Y","#"^imm16 is op=0x8D; imm16 {
+    local op1:2 = Y;
+    local op2:2 = imm16;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:ld "X","#"^imm16 is op=0x8E; imm16 {
+    X = imm16;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:ld "Y","#"^imm16 is op=0x8F; imm16 {
+    Y = imm16;
+    resultFlags16(Y);
+    $(V) = 0;
+}
+
+################################################################
+# 0x90-0x9F: DIR operations on A/D/S/X/Y
+################################################################
+
+:addc "A",imm8 is op=0x90; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) + zext(op2) + zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = scarry(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:mul "A",imm8 is op=0x91; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local result:2 = zext(op1) * zext(op2);
+    D = result;
+    $(C) = (result > 0xFF);
+}
+
+:st "A",imm8 is op=0x92; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:1 addr = A;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:st "B",imm8 is op=0x93; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:1 addr = B;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:subc "A",imm8 is op=0x94; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) - zext(op2) - zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = sborrow(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:div "D",imm8 is op=0x95; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op2:2 = zext(*:1 addr);
+    local quotient:2 = D / op2;
+    local remainder:2 = D % op2;
+    A = quotient:1;
+    B = remainder:1;
+    $(C) = (op2 == 0);
+    $(V) = 0;
+    $(Z) = (quotient == 0);
+}
+
+:ld "D",imm8 is op=0x96; imm8 {
+    local addr:2 = zext(imm8:1);
+    D = *:2 addr;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:add "D",imm8 is op=0x97; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    D = op1 + op2;
+    resultFlags16(D);
+}
+
+:sub "D",imm8 is op=0x98; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    D = op1 - op2;
+    resultFlags16(D);
+}
+
+:cmp "D",imm8 is op=0x99; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:st "D",imm8 is op=0x9A; imm8 {
+    local addr:2 = zext(imm8:1);
+    *:2 addr = D;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:ld "SP",imm8 is op=0x9B; imm8 {
+    local addr:2 = zext(imm8:1);
+    SP = *:2 addr;
+}
+
+:cmp "X",imm8 is op=0x9C; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:2 = X;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:cmp "Y",imm8 is op=0x9D; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:2 = Y;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:ld "X",imm8 is op=0x9E; imm8 {
+    local addr:2 = zext(imm8:1);
+    X = *:2 addr;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:ld "Y",imm8 is op=0x9F; imm8 {
+    local addr:2 = zext(imm8:1);
+    Y = *:2 addr;
+    resultFlags16(Y);
+    $(V) = 0;
+}
+
+################################################################
+# 0xA0-0xAF: IND operations on A/D/S/X/Y
+################################################################
+
+:addc "A",ixsel^"+"^ixoff is op=0xA0; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) + zext(op2) + zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = scarry(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:mul "A",ixsel^"+"^ixoff is op=0xA1; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local result:2 = zext(op1) * zext(op2);
+    D = result;
+    $(C) = (result > 0xFF);
+}
+
+:st "A",ixsel^"+"^ixoff is op=0xA2; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:1 addr = A;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:st "B",ixsel^"+"^ixoff is op=0xA3; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:1 addr = B;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:subc "A",ixsel^"+"^ixoff is op=0xA4; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) - zext(op2) - zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = sborrow(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:div "D",ixsel^"+"^ixoff is op=0xA5; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op2:2 = zext(*:1 addr);
+    local quotient:2 = D / op2;
+    local remainder:2 = D % op2;
+    A = quotient:1;
+    B = remainder:1;
+    $(C) = (op2 == 0);
+    $(V) = 0;
+    $(Z) = (quotient == 0);
+}
+
+:ld "D",ixsel^"+"^ixoff is op=0xA6; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    D = *:2 addr;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:add "D",ixsel^"+"^ixoff is op=0xA7; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    D = op1 + op2;
+    resultFlags16(D);
+}
+
+:sub "D",ixsel^"+"^ixoff is op=0xA8; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    D = op1 - op2;
+    resultFlags16(D);
+}
+
+:cmp "D",ixsel^"+"^ixoff is op=0xA9; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:st "D",ixsel^"+"^ixoff is op=0xAA; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    *:2 addr = D;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:ld "SP",ixsel^"+"^ixoff is op=0xAB; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    SP = *:2 addr;
+}
+
+:cmp "X",ixsel^"+"^ixoff is op=0xAC; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:2 = X;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:cmp "Y",ixsel^"+"^ixoff is op=0xAD; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:2 = Y;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:ld "X",ixsel^"+"^ixoff is op=0xAE; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    X = *:2 addr;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:ld "Y",ixsel^"+"^ixoff is op=0xAF; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    Y = *:2 addr;
+    resultFlags16(Y);
+    $(V) = 0;
+}
+
+################################################################
+# 0xB0-0xBF: EXT operations on A/D/S/X/Y
+################################################################
+
+:addc "A",imm16 is op=0xB0; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) + zext(op2) + zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = scarry(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:mul "A",imm16 is op=0xB1; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local result:2 = zext(op1) * zext(op2);
+    D = result;
+    $(C) = (result > 0xFF);
+}
+
+:st "A",imm16 is op=0xB2; imm16 {
+    local addr:2 = imm16;
+    *:1 addr = A;
+    resultFlags8(A);
+    $(V) = 0;
+}
+
+:st "B",imm16 is op=0xB3; imm16 {
+    local addr:2 = imm16;
+    *:1 addr = B;
+    resultFlags8(B);
+    $(V) = 0;
+}
+
+:subc "A",imm16 is op=0xB4; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = A;
+    local op2:1 = *:1 addr;
+    local cin:1 = $(C);
+    local tmp:2 = zext(op1) - zext(op2) - zext(cin);
+    $(C) = (tmp > 0xFF);
+    $(V) = sborrow(op1, op2);
+    A = tmp:1;
+    resultFlags8(A);
+}
+
+:div "D",imm16 is op=0xB5; imm16 {
+    local addr:2 = imm16;
+    local op2:2 = zext(*:1 addr);
+    local quotient:2 = D / op2;
+    local remainder:2 = D % op2;
+    A = quotient:1;
+    B = remainder:1;
+    $(C) = (op2 == 0);
+    $(V) = 0;
+    $(Z) = (quotient == 0);
+}
+
+:ld "D",imm16 is op=0xB6; imm16 {
+    local addr:2 = imm16;
+    D = *:2 addr;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:add "D",imm16 is op=0xB7; imm16 {
+    local addr:2 = imm16;
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    D = op1 + op2;
+    resultFlags16(D);
+}
+
+:sub "D",imm16 is op=0xB8; imm16 {
+    local addr:2 = imm16;
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    D = op1 - op2;
+    resultFlags16(D);
+}
+
+:cmp "D",imm16 is op=0xB9; imm16 {
+    local addr:2 = imm16;
+    local op1:2 = D;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:st "D",imm16 is op=0xBA; imm16 {
+    local addr:2 = imm16;
+    *:2 addr = D;
+    resultFlags16(D);
+    $(V) = 0;
+}
+
+:ld "SP",imm16 is op=0xBB; imm16 {
+    local addr:2 = imm16;
+    SP = *:2 addr;
+}
+
+:cmp "X",imm16 is op=0xBC; imm16 {
+    local addr:2 = imm16;
+    local op1:2 = X;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:cmp "Y",imm16 is op=0xBD; imm16 {
+    local addr:2 = imm16;
+    local op1:2 = Y;
+    local op2:2 = *:2 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:2 = op1 - op2;
+    resultFlags16(result);
+}
+
+:ld "X",imm16 is op=0xBE; imm16 {
+    local addr:2 = imm16;
+    X = *:2 addr;
+    resultFlags16(X);
+    $(V) = 0;
+}
+
+:ld "Y",imm16 is op=0xBF; imm16 {
+    local addr:2 = imm16;
+    Y = *:2 addr;
+    resultFlags16(Y);
+    $(V) = 0;
+}
+
+################################################################
+# 0xC0-0xCF: IMM8 ALU operations on A/B
+################################################################
+
+:add opreg,"#"^imm8 is ophi=0xC & opfn=0 & opreg; imm8 {
+    local op1:1 = opreg;
+    local op2:1 = imm8;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    opreg = op1 + op2;
+    resultFlags8(opreg);
+}
+
+:and opreg,"#"^imm8 is ophi=0xC & opfn=1 & opreg; imm8 {
+    local op2:1 = imm8;
+    opreg = opreg & op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:sub opreg,"#"^imm8 is ophi=0xC & opfn=2 & opreg; imm8 {
+    local op1:1 = opreg;
+    local op2:1 = imm8;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    opreg = op1 - op2;
+    resultFlags8(opreg);
+}
+
+:or opreg,"#"^imm8 is ophi=0xC & opfn=3 & opreg; imm8 {
+    local op2:1 = imm8;
+    opreg = opreg | op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:xor opreg,"#"^imm8 is ophi=0xC & opfn=4 & opreg; imm8 {
+    local op2:1 = imm8;
+    opreg = opreg ^ op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:ld opreg,"#"^imm8 is ophi=0xC & opfn=5 & opreg; imm8 {
+    local val:1 = imm8;
+    opreg = val;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:cmp opreg,"#"^imm8 is ophi=0xC & opfn=6 & opreg; imm8 {
+    local op1:1 = opreg;
+    local op2:1 = imm8;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+:cmpb opreg,"#"^imm8 is ophi=0xC & opfn=7 & opreg; imm8 {
+    local op1:1 = opreg;
+    local op2:1 = imm8;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+################################################################
+# 0xD0-0xDF: DIR ALU operations on A/B
+################################################################
+
+:add opreg,imm8 is ophi=0xD & opfn=0 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    opreg = op1 + op2;
+    resultFlags8(opreg);
+}
+
+:and opreg,imm8 is ophi=0xD & opfn=1 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg & op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:sub opreg,imm8 is ophi=0xD & opfn=2 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    opreg = op1 - op2;
+    resultFlags8(opreg);
+}
+
+:or opreg,imm8 is ophi=0xD & opfn=3 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg | op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:xor opreg,imm8 is ophi=0xD & opfn=4 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg ^ op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:ld opreg,imm8 is ophi=0xD & opfn=5 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    opreg = *:1 addr;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:cmp opreg,imm8 is ophi=0xD & opfn=6 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+:cmpb opreg,imm8 is ophi=0xD & opfn=7 & opreg; imm8 {
+    local addr:2 = zext(imm8:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+################################################################
+# 0xE0-0xEF: IND ALU operations on A/B
+################################################################
+
+:add opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=0 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    opreg = op1 + op2;
+    resultFlags8(opreg);
+}
+
+:and opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=1 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg & op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:sub opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=2 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    opreg = op1 - op2;
+    resultFlags8(opreg);
+}
+
+:or opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=3 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg | op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:xor opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=4 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op2:1 = *:1 addr;
+    opreg = opreg ^ op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:ld opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=5 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    opreg = *:1 addr;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:cmp opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=6 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+:cmpb opreg,ixsel^"+"^ixoff is ophi=0xE & opfn=7 & opreg; ixsel & ixoff {
+    local addr:2 = ixsel + zext(ixoff:1);
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+################################################################
+# 0xF0-0xFF: EXT ALU operations on A/B
+################################################################
+
+:add opreg,imm16 is ophi=0xF & opfn=0 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = carry(op1, op2);
+    $(V) = scarry(op1, op2);
+    opreg = op1 + op2;
+    resultFlags8(opreg);
+}
+
+:and opreg,imm16 is ophi=0xF & opfn=1 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op2:1 = *:1 addr;
+    opreg = opreg & op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:sub opreg,imm16 is ophi=0xF & opfn=2 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    opreg = op1 - op2;
+    resultFlags8(opreg);
+}
+
+:or opreg,imm16 is ophi=0xF & opfn=3 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op2:1 = *:1 addr;
+    opreg = opreg | op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:xor opreg,imm16 is ophi=0xF & opfn=4 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op2:1 = *:1 addr;
+    opreg = opreg ^ op2;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:ld opreg,imm16 is ophi=0xF & opfn=5 & opreg; imm16 {
+    local addr:2 = imm16;
+    opreg = *:1 addr;
+    resultFlags8(opreg);
+    $(V) = 0;
+}
+
+:cmp opreg,imm16 is ophi=0xF & opfn=6 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}
+
+:cmpb opreg,imm16 is ophi=0xF & opfn=7 & opreg; imm16 {
+    local addr:2 = imm16;
+    local op1:1 = opreg;
+    local op2:1 = *:1 addr;
+    $(C) = (op1 < op2);
+    $(V) = sborrow(op1, op2);
+    local result:1 = op1 - op2;
+    resultFlags8(result);
+}

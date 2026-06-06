@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<language_definitions>
+  <language processor="T8X"
+            endian="big"
+            size="16"
+            variant="default"
+            version="1.0"
+            slafile="t8x.sla"
+            processorspec="t8x.pspec"
+            id="T8X:BE:16:default">
+    <description>Toshiba 8X MCU (Toyota ECU)</description>
+    <compiler name="default" spec="t8x.cspec" id="default"/>
+  </language>
+</language_definitions>
